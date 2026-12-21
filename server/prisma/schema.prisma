@@ -1,0 +1,66 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  
+}
+
+model Role {
+  id    Int    @id @default(autoincrement())
+  name  String @unique
+  users User[]
+}
+
+model User {
+  id           Int        @id @default(autoincrement())
+  username     String     @unique
+  email        String     @unique
+  passwordHash String     @map("password_hash")
+  roleId       Int        @map("role_id")
+  role         Role       @relation(fields: [roleId], references: [id])
+  createdAt    DateTime   @default(now()) @map("created_at")
+  levels       Level[]
+  progress     Progress[]
+  attempts     Attempt[]
+}
+
+model Level {
+  id               Int        @id @default(autoincrement())
+  slug             String     @unique
+  title            String
+  description      String
+  difficulty       String
+  initialStateJson Json       @map("initial_state_json")
+  goalStateJson    Json       @map("goal_state_json")
+  createdById      Int        @map("created_by")
+  createdBy        User       @relation(fields: [createdById], references: [id])
+  createdAt        DateTime   @default(now()) @map("created_at")
+  progress         Progress[]
+  attempts         Attempt[]
+}
+
+model Progress {
+  id            Int       @id @default(autoincrement())
+  userId        Int       @map("user_id")
+  levelId       Int       @map("level_id")
+  status        String
+  attemptsCount Int       @default(0) @map("attempts_count")
+  solvedAt      DateTime? @map("solved_at")
+  user          User      @relation(fields: [userId], references: [id])
+  level         Level     @relation(fields: [levelId], references: [id])
+
+  @@unique([userId, levelId])
+}
+
+model Attempt {
+  id          Int      @id @default(autoincrement())
+  userId      Int      @map("user_id")
+  levelId     Int      @map("level_id")
+  commandText String   @map("command_text")
+  isValid     Boolean  @map("is_valid")
+  createdAt   DateTime @default(now()) @map("created_at")
+  user        User     @relation(fields: [userId], references: [id])
+  level       Level    @relation(fields: [levelId], references: [id])
+}
