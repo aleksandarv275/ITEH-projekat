@@ -1,165 +1,132 @@
-import { useEffect, useState } from "react";
-import { gameApi } from "../api/game";
+import { useCallback, useEffect, useState } from "react";
+import { apiFetch } from "../api/api";
 
-export function LevelBoard() {
-  const [levels, setLevels] = useState([]);
-  const [progressMap, setProgressMap] = useState({});
-  const [selectedLevel, setSelectedLevel] = useState(null);
-  const [commandText, setCommandText] = useState("");
-  const [statusMsg, setStatusMsg] = useState("");
+function normalizeProgress(data) {
+  const list = Array.isArray(data)
+    ? data
+    : data?.progress ?? data?.items ?? [];
+
+  const map = new Map();
+  for (const item of list) {
+    const levelId = item.levelId ?? item.level_id ?? item.level?.id;
+    if (levelId !== undefined && levelId !== null) {
+      map.set(String(levelId), item);
+    }
+  }
+  return map;
+}
+
+function formatStatus(status) {
+  if (status === "solved" || status === "completed") return "Reseno";
+  if (status === "in_progress") return "U toku";
+  return "Nije zapoceto";
+}
+
+export default function LevelBoard({
+  levels = [],
+  token,
+  activeLevelId,
+  onSelectLevel,
+  refreshSignal = 0,
+}) {
+  const [progressMap, setProgressMap] = useState(() => new Map());
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
 
-  async function loadBoard() {
+  const loadProgress = useCallback(async () => {
+    if (!token) {
+      setProgressMap(new Map());
+      return;
+    }
+
     setLoading(true);
     setError("");
     try {
-      const [levelsRes, progressRes] = await Promise.all([
-        gameApi.getLevels(),
-        gameApi.getProgress(),
-      ]);
-
-      const levelList = levelsRes.levels || levelsRes || [];
-      const progressList = progressRes.progress || progressRes || [];
-
-      const map = {};
-      for (const item of progressList) {
-        map[item.levelId] = item;
-      }
-
-      setLevels(levelList);
-      setProgressMap(map);
-
-      if (levelList.length > 0) {
-        setSelectedLevel((prev) => {
-          if (!prev) return levelList[0];
-          return levelList.find((l) => l.id === prev.id) || levelList[0];
-        });
-      }
+      const data = await apiFetch("/api/progress", { token });
+      setProgressMap(normalizeProgress(data));
     } catch (err) {
-      setError(err.message || "Greška pri učitavanju nivoa");
+      setError(err.message || "Nije moguce ucitati progres.");
     } finally {
       setLoading(false);
     }
-  }
+  }, [token]);
 
   useEffect(() => {
-    loadBoard();
-  }, []);
-
-  async function handleSubmitCommand(e) {
-    e.preventDefault();
-    if (!selectedLevel || !commandText.trim()) return;
-
-    setSaving(true);
-    setError("");
-    setStatusMsg("");
-
-    const cmd = commandText.trim();
-    const isValid = cmd.startsWith("git ");
-
-    try {
-      await gameApi.createAttempt({
-        levelId: selectedLevel.id,
-        commandText: cmd,
-        isValid,
-      });
-
-      const nextStatus = isValid ? "solved" : "in_progress";
-      await gameApi.saveProgress(selectedLevel.id, {
-        status: nextStatus,
-        incrementAttempts: true,
-      });
-
-      setCommandText("");
-      setStatusMsg(
-        isValid
-          ? "Komanda poslata — nivo označen kao rešen."
-          : "Komanda zabeležena kao pokušaj."
-      );
-      await loadBoard();
-    } catch (err) {
-      setError(err.message || "Greška pri slanju komande");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  if (loading) {
-    return <p>Učitavanje nivoa i progresa...</p>;
-  }
+    loadProgress();
+  }, [loadProgress, refreshSignal]);
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "260px 1fr", gap: 24, marginTop: 24 }}>
-      <aside style={{ borderRight: "1px solid #ddd", paddingRight: 16 }}>
-        <h3>Nivoi</h3>
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+    <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-5 text-slate-100">
+      <div className="flex items-center justify-between">
+        <h2 className="text-base font-semibold text-white">Nivoi i progres</h2>
+        <button
+          type="button"
+          onClick={loadProgress}
+          disabled={loading}
+          className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+        >
+          {loading ? "Osvezavam..." : "Osvezi"}
+        </button>
+      </div>
+
+      {error && (
+        <div className="rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs text-rose-200">
+          {error}
+        </div>
+      )}
+
+      {levels.length === 0 ? (
+        <p className="text-xs text-slate-400">Nema dostupnih nivoa.</p>
+      ) : (
+        <ul className="space-y-2">
           {levels.map((level) => {
-            const p = progressMap[level.id];
-            const isSelected = selectedLevel?.id === level.id;
+            const p = progressMap.get(String(level.id));
+            const status = p?.status ?? "not_started";
+            const attemptsCount = p?.attemptsCount ?? p?.attempts_count ?? 0;
+            const isActive = String(level.id) === String(activeLevelId);
+
             return (
-              <button
-                key={level.id}
-                type="button"
-                onClick={() => {
-                  setSelectedLevel(level);
-                  setStatusMsg("");
-                  setError("");
-                }}
-                style={{
-                  textAlign: "left",
-                  padding: 10,
-                  border: isSelected ? "2px solid #111" : "1px solid #ccc",
-                  background: p?.status === "solved" ? "#eefaf0" : "#fff",
-                  cursor: "pointer",
-                }}
-              >
-                <div><strong>{level.title}</strong></div>
-                <small>
-                  {level.difficulty} • {p?.status || "not_started"} • pokušaja: {p?.attemptsCount ?? 0}
-                </small>
-              </button>
+              <li key={level.id}>
+                <button
+                  type="button"
+                  onClick={() => onSelectLevel?.(level)}
+                  className={`flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left transition ${
+                    isActive
+                      ? "border-indigo-500 bg-indigo-950/40"
+                      : "border-slate-800 bg-slate-950 hover:border-slate-700"
+                  }`}
+                >
+                  <div>
+                    <p className="text-xs text-slate-400">
+                      Nivo {level.order ?? level.id}
+                    </p>
+                    <p className="text-sm font-medium text-white">
+                      {level.title}
+                    </p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-3 text-xs">
+                    <span className="text-slate-400">
+                      Pokusaji: {attemptsCount}
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 font-medium ${
+                        status === "solved" || status === "completed"
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : status === "in_progress"
+                          ? "bg-amber-500/15 text-amber-300"
+                          : "bg-slate-800 text-slate-300"
+                      }`}
+                    >
+                      {formatStatus(status)}
+                    </span>
+                  </div>
+                </button>
+              </li>
             );
           })}
-        </div>
-      </aside>
-
-      <section>
-        {selectedLevel ? (
-          <div>
-            <h2>{selectedLevel.title}</h2>
-            <p>{selectedLevel.description}</p>
-
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 16 }}>
-              <pre style={{ background: "#f5f5f5", padding: 12, overflow: "auto" }}>
-                {JSON.stringify(selectedLevel.initialStateJson, null, 2)}
-              </pre>
-              <pre style={{ background: "#f5f5f5", padding: 12, overflow: "auto" }}>
-                {JSON.stringify(selectedLevel.goalStateJson, null, 2)}
-              </pre>
-            </div>
-
-            <form onSubmit={handleSubmitCommand} style={{ display: "flex", gap: 8 }}>
-              <input
-                type="text"
-                placeholder="npr. git reset --soft HEAD~1"
-                value={commandText}
-                onChange={(e) => setCommandText(e.target.value)}
-                style={{ flex: 1, padding: 8 }}
-              />
-              <button type="submit" disabled={saving}>
-                {saving ? "Slanje..." : "Pošalji komandu"}
-              </button>
-            </form>
-
-            {statusMsg && <p style={{ color: "green" }}>{statusMsg}</p>}
-            {error && <p style={{ color: "crimson" }}>{error}</p>}
-          </div>
-        ) : (
-          <p>Nema nivoa u bazi.</p>
-        )}
-      </section>
-    </div>
+        </ul>
+      )}
+    </section>
   );
 }
